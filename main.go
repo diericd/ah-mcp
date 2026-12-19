@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"flag"
 	"fmt"
 	"net/http"
@@ -150,6 +151,7 @@ func main() {
 		addr := fmt.Sprintf(":%d", mcpPort)
 		baseURL := envOr("AH_MCP_BASE_URL", fmt.Sprintf("http://localhost:%d", mcpPort))
 		mcpToken := os.Getenv("AH_MCP_TOKEN")
+		requireToken(mcpToken)
 		fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Starting SSE server on %s (version: %s, appie-go: %s, base URL: %s, auth: %v)\n",
 			addr, version, appieVer, baseURL, mcpToken != "")
 		sseSrv := server.NewSSEServer(s, server.WithBaseURL(baseURL), server.WithKeepAlive(true), server.WithKeepAliveInterval(5*time.Second))
@@ -166,6 +168,7 @@ func main() {
 		addr := fmt.Sprintf(":%d", mcpPort)
 		baseURL := envOr("AH_MCP_BASE_URL", fmt.Sprintf("http://localhost:%d", mcpPort))
 		mcpToken := os.Getenv("AH_MCP_TOKEN")
+		requireToken(mcpToken)
 		fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Starting Streamable HTTP server on %s (version: %s, appie-go: %s, base URL: %s, auth: %v)\n",
 			addr, version, appieVer, baseURL, mcpToken != "")
 		httpSrv := server.NewStreamableHTTPServer(s,
@@ -221,15 +224,8 @@ func ensureTokenDir(tokensPath string) error {
 func tokenAuthMiddleware(token string, next http.Handler) http.Handler {
 	var sessions sync.Map // sessionId string -> struct{}
 
-	isAuthed := func(r *http.Request) bool {
-		if r.Header.Get("Authorization") == "Bearer "+token {
-			return true
-		}
-		if r.URL.Query().Get("token") == token {
-			return true
-		}
-		return false
-	}
+	allowQuery := os.Getenv("AH_MCP_ALLOW_QUERY_TOKEN") == "true"
+	isAuthed := func(r *http.Request) bool { return tokenMatches(r, token, allowQuery) }
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// /message: allow if sessionId was established by an authenticated SSE connection.
@@ -287,15 +283,34 @@ func (sc *sessionCapture) Flush() {
 // simpleAuthMiddleware checks every request for a bearer token or ?token= query param.
 // Used for streamable-http where each request is independent (no session tracking needed).
 func simpleAuthMiddleware(token string, next http.Handler) http.Handler {
+	allowQuery := os.Getenv("AH_MCP_ALLOW_QUERY_TOKEN") == "true"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer "+token {
-			next.ServeHTTP(w, r)
+		if !tokenMatches(r, token, allowQuery) {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Query().Get("token") == token {
-			next.ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		next.ServeHTTP(w, r)
 	})
+}
+
+// tokenMatches checks the bearer token in constant time. A ?token= query parameter is accepted
+// only when allowQuery is set: URLs end up in logs and proxies.
+func tokenMatches(r *http.Request, token string, allowQuery bool) bool {
+	if token == "" {
+		return false
+	}
+	if got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok &&
+		subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
+		return true
+	}
+	return allowQuery && subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(token)) == 1
+}
+
+// requireToken stops an HTTP transport without AH_MCP_TOKEN: the server can read and edit the AH
+// account and the grocery memory. AH_MCP_ALLOW_NO_AUTH=true allows it (local testing only).
+func requireToken(token string) {
+	if token == "" && os.Getenv("AH_MCP_ALLOW_NO_AUTH") != "true" {
+		fmt.Fprintln(os.Stderr, "[Albert Heijn MCP] AH_MCP_TOKEN is not set: refusing to serve HTTP without auth (set AH_MCP_ALLOW_NO_AUTH=true for local testing)")
+		os.Exit(1)
+	}
 }
