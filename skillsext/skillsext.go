@@ -209,6 +209,8 @@ func (r *Registry) answer(req rpcRequest) (any, *rpcError) {
 	if mcp.MCPMethod(req.Method) == mcp.MethodSkillsList {
 		res := mcp.ListSkillsResult{Skills: []mcp.Skill{}}
 		res.Result = complete
+		// Contents are re-read per request, so a listing is stale at once.
+		res.SetCacheHints(0, mcp.CacheScopePrivate)
 		for _, sk := range r.skills {
 			e, err := sk.current()
 			if err != nil {

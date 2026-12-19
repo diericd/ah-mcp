@@ -217,7 +217,11 @@ func TestStdio(t *testing.T) {
 		t.Errorf("initialize: %v", got[1])
 	}
 	skills := got[2]["result"].(map[string]any)["skills"].([]any)
-	if len(skills) != 1 || got[2]["result"].(map[string]any)["resultType"] != "complete" {
+	lr := got[2]["result"].(map[string]any)
+	if lr["ttlMs"] != float64(0) || lr["cacheScope"] != "private" {
+		t.Errorf("skills/list cache hints: %v", lr)
+	}
+	if len(skills) != 1 || lr["resultType"] != "complete" {
 		t.Errorf("skills/list: %v", got[2])
 	}
 	if got[3]["result"] == nil {
