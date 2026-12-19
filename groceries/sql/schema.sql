@@ -280,3 +280,13 @@ CREATE VIEW run_metric AS
   JOIN run_diff d ON d.run_id = r.run_id
   WHERE r.status = 'reconciled' AND r.mode <> 'dry'
   GROUP BY r.run_id;
+
+-- Recipes for planned meals, served to any client as groceries://recipe/<slug>. Markdown, Dutch
+-- ingredient names as in the order, 3 servings.
+CREATE TABLE IF NOT EXISTS recipe (
+  slug       TEXT PRIMARY KEY,                          -- kebab-case title
+  title      TEXT NOT NULL,
+  meal_id    INTEGER,
+  markdown   TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);

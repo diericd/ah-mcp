@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/mrserzhan/ah-mcp/groceries"
 	"github.com/mrserzhan/ah-mcp/tools"
 )
 
@@ -72,10 +73,25 @@ func main() {
 	}
 
 	// Build MCP server.
+	// Groceries memory: on only when GROCERIES_DB is set. A relative path resolves against the binary dir.
+	var store *groceries.Store
+	opts := []server.ServerOption{server.WithLogging()}
+	if p := os.Getenv("GROCERIES_DB"); p != "" {
+		p = resolveTokensPath(p, executableDir())
+		var err error
+		if store, err = groceries.Open(context.Background(), p, os.Getenv("GROCERIES_LOGS")); err != nil {
+			fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Groceries off: %v\n", err)
+			store = nil
+		} else {
+			fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Groceries: %s\n", p)
+			opts = append(opts, server.WithInstructions(tools.GroceriesInstructions))
+		}
+	}
+
 	s := server.NewMCPServer(
 		"Albert Heijn",
 		version,
-		server.WithLogging(),
+		opts...,
 	)
 
 	// Build dependency bundle.
@@ -111,6 +127,13 @@ func main() {
 	tools.RegisterBasketTools(s, deps)
 	tools.RegisterMemberTools(s, deps)
 	tools.RegisterInfoTool(s, deps)
+	if store != nil {
+		prompt := os.Getenv("GROCERIES_PROMPT_PATH")
+		if prompt != "" {
+			prompt = resolveTokensPath(prompt, executableDir())
+		}
+		tools.RegisterGroceriesTools(s, store, prompt)
+	}
 
 	ctx := context.Background()
 	appieVer := appieVersion()
