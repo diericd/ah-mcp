@@ -3,7 +3,10 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/mrserzhan/ah-mcp/skillsext"
 )
 
 func TestSimpleAuthMiddleware(t *testing.T) {
@@ -44,5 +47,34 @@ func TestTokenMatchesEmptyToken(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer ")
 	if tokenMatches(req, "", true) {
 		t.Error("an empty server token must never match")
+	}
+}
+
+func TestSkillsBehindAuth(t *testing.T) {
+	skills := &skillsext.Registry{}
+	if err := skills.Add("demo", func() (map[string][]byte, error) {
+		return map[string][]byte{"SKILL.md": []byte("---\nname: demo\ndescription: d\n---\nbody\n")}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	h := streamableHandler("s3cret", skills, next)
+	body := `{"jsonrpc":"2.0","id":1,"method":"skills/get","params":{"uri":"skill://demo/SKILL.md"}}`
+	for _, tc := range []struct {
+		auth string
+		want int
+	}{{"", http.StatusUnauthorized}, {"Bearer wrong", http.StatusUnauthorized}, {"Bearer s3cret", http.StatusOK}} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("auth %q: got %d, want %d", tc.auth, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), `"skill://demo/SKILL.md"`) {
+			t.Errorf("body: %s", rec.Body.String())
+		}
 	}
 }

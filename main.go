@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"runtime/debug"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/mrserzhan/ah-mcp/groceries"
+	"github.com/mrserzhan/ah-mcp/skillsext"
 	"github.com/mrserzhan/ah-mcp/tools"
 )
 
@@ -128,12 +130,24 @@ func main() {
 	tools.RegisterBasketTools(s, deps)
 	tools.RegisterMemberTools(s, deps)
 	tools.RegisterInfoTool(s, deps)
+	skills := &skillsext.Registry{}
 	if store != nil {
 		prompt := os.Getenv("GROCERIES_PROMPT_PATH")
 		if prompt != "" {
 			prompt = resolveTokensPath(prompt, executableDir())
 		}
 		tools.RegisterGroceriesTools(s, store, prompt)
+		// The Skills extension needs skills/list and skills/get, which only the
+		// stdio and streamable-http wrappers below answer.
+		if prompt != "" && *transport != "sse" && *transport != "" {
+			if err := skills.Add("groceries", tools.GroceriesSkill(prompt)); err != nil {
+				fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Groceries skill off: %v\n", err)
+			}
+		}
+	}
+	if skills.Len() > 0 {
+		skills.Capability()(s)
+		skills.RegisterResources(s)
 	}
 
 	ctx := context.Background()
@@ -143,7 +157,11 @@ func main() {
 	case "stdio":
 		fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Starting in stdio mode (version: %s, appie-go: %s)\n", version, appieVer)
 		stdioSrv := server.NewStdioServer(s)
-		if err := stdioSrv.Listen(ctx, os.Stdin, os.Stdout); err != nil {
+		in, out := io.Reader(os.Stdin), io.Writer(os.Stdout)
+		if skills.Len() > 0 {
+			in, out = skills.Stdio(in, out)
+		}
+		if err := stdioSrv.Listen(ctx, in, out); err != nil {
 			fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] stdio server error: %v\n", err)
 			os.Exit(1)
 		}
@@ -175,10 +193,7 @@ func main() {
 			server.WithEndpointPath("/mcp"),
 			server.WithHeartbeatInterval(5*time.Second),
 		)
-		var handler http.Handler = httpSrv
-		if mcpToken != "" {
-			handler = simpleAuthMiddleware(mcpToken, httpSrv)
-		}
+		handler := streamableHandler(mcpToken, skills, httpSrv)
 		httpServer := &http.Server{Addr: addr, Handler: handler}
 		if err := httpServer.ListenAndServe(); err != nil {
 			fmt.Fprintf(os.Stderr, "[Albert Heijn MCP] Streamable HTTP server error: %v\n", err)
@@ -304,6 +319,18 @@ func tokenMatches(r *http.Request, token string, allowQuery bool) bool {
 		return true
 	}
 	return allowQuery && subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("token")), []byte(token)) == 1
+}
+
+// streamableHandler puts the skills methods behind the bearer check: skills/get returns
+// the private grocery guide.
+func streamableHandler(token string, skills *skillsext.Registry, next http.Handler) http.Handler {
+	if skills.Len() > 0 {
+		next = skills.HTTP(next)
+	}
+	if token != "" {
+		next = simpleAuthMiddleware(token, next)
+	}
+	return next
 }
 
 // requireToken stops an HTTP transport without AH_MCP_TOKEN: the server can read and edit the AH

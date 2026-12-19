@@ -94,7 +94,7 @@ Requires Go 1.23+.
 | `AH_MCP_ALLOW_NO_AUTH` | `false` | Serve HTTP without `AH_MCP_TOKEN`. Local testing only. |
 | `GROCERIES_DB` | *(unset)* | Path to the grocery agent's sqlite database. When set, the `groceries_*` tools, the `groceries` prompt and the `groceries://` resources are on. A relative path resolves against the binary's directory. |
 | `GROCERIES_LOGS` | `<db dir>/logs` | Daily database backups (newest 8 kept). |
-| `GROCERIES_PROMPT_PATH` | *(unset)* | Markdown file with the grocery agent's instructions, served by the `groceries` prompt, the `groceries_guide` tool and `groceries://guide`. Read on every call. |
+| `GROCERIES_PROMPT_PATH` | *(unset)* | Markdown file with the grocery agent's instructions, served by the `groceries` prompt, the `groceries_guide` tool, `groceries://guide` and, on stdio and streamable-http, the `groceries` skill (`skill://groceries/SKILL.md`, MCP Skills extension `io.modelcontextprotocol/skills`). A file without YAML frontmatter gets a generic `name`/`description`. Read on every call. |
 
 Copy `.env.example` to `.env` and uncomment lines you want to change.
 
